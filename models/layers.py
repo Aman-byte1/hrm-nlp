@@ -1,4 +1,5 @@
 from typing import Tuple
+import math
 
 import torch
 from torch import nn
@@ -6,9 +7,9 @@ import torch.nn.functional as F
 
 try:
     from flash_attn_interface import flash_attn_func  # type: ignore[import]
-except ImportError:
-    # Fallback to FlashAttention 2
-    from flash_attn import flash_attn_func  # type: ignore[import]
+except Exception:
+    # Fallbacks if FlashAttention is not installed. Use a safe PyTorch attention implementation.
+    flash_attn_func = None  # type: ignore[assignment]
 
 from models.common import trunc_normal_init_
 
@@ -126,10 +127,37 @@ class Attention(nn.Module):
             cos, sin = cos_sin
             query, key = apply_rotary_pos_emb(query, key, cos, sin)
 
-        # flash attn
-        attn_output = flash_attn_func(q=query, k=key, v=value, causal=self.causal)
-        if isinstance(attn_output, tuple):  # fa2 and fa3 compatibility
-            attn_output = attn_output[0]
+        # flash attn (if available), else fallback to PyTorch attention
+        if flash_attn_func is not None:
+            attn_output = flash_attn_func(q=query, k=key, v=value, causal=self.causal)
+            if isinstance(attn_output, tuple):  # fa2 and fa3 compatibility
+                attn_output = attn_output[0]
+            # attn_output: [batch_size, num_heads, seq_len, head_dim]
+        else:
+            # PyTorch fallback: scaled dot-product attention with optional causal mask
+            # query/key/value: [B, T, H, D]
+            B, T, H, D = query.shape
+            # reshape to [B*H, T, D]
+            q = query.reshape(B * H, T, D).to(torch.float32)
+            k = key.reshape(B * self.num_key_value_heads, T, D).to(torch.float32)
+            v = value.reshape(B * self.num_key_value_heads, T, D).to(torch.float32)
+
+            # If num_key_value_heads < num_heads, repeat k,v to match heads
+            if self.num_key_value_heads != H:
+                repeat_factor = H // self.num_key_value_heads
+                k = k.repeat_interleave(repeat_factor, dim=0)
+                v = v.repeat_interleave(repeat_factor, dim=0)
+
+            attn_scores = torch.matmul(q, k.transpose(-1, -2)) / math.sqrt(D)
+            if self.causal:
+                # causal mask
+                mask = torch.full((T, T), float("-inf"), device=attn_scores.device, dtype=attn_scores.dtype)
+                mask = torch.triu(mask, diagonal=1)
+                attn_scores = attn_scores + mask
+
+            attn_probs = torch.softmax(attn_scores, dim=-1)
+            attn_output = torch.matmul(attn_probs, v)  # [B*H, T, D]
+            attn_output = attn_output.reshape(B, T, H * D).to(hidden_states.dtype)
 
         # attn_output: [batch_size, num_heads, seq_len, head_dim]
         attn_output = attn_output.view(batch_size, seq_len, self.output_size)  # type: ignore

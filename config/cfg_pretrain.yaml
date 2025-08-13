@@ -9,6 +9,8 @@ hydra:
 
 # Data path
 data_path: data/arc-aug-1000
+dataset_type: "puzzle"  # Can be 'puzzle' or 'nlp'
+tokenizer_path: data/tokenizer.json # Path to a trained tokenizer file e.g. 'data/tokenizers/my_tokenizer.json'
 
 # Hyperparams - Training
 global_batch_size: 768

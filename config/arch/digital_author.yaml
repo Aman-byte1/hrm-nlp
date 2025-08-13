@@ -1,0 +1,19 @@
+# Hydra configuration for the DigitalAuthor model.
+# This file allows us to define the architecture of our hierarchical text generator.
+
+name: "models.digital_author.DigitalAuthor"
+
+# Hyperparameters for the Architect module (the high-level planner)
+architect:
+  hidden_dim: 512
+  blueprint_dim: 128
+
+# Hyperparameters for the Mason module (the low-level text generator)
+mason:
+  embed_dim: 256
+  num_layers: 4
+  num_heads: 4
+
+# Loss function configuration for the DigitalAuthor
+loss:
+  loss_type: "cross_entropy" # Placeholder for the Mason's loss
