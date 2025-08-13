@@ -1,4 +1,4 @@
-from typing import Tuple, Dict
+from typing import Tuple, Dict, Optional
 from dataclasses import dataclass
 import math
 
@@ -150,3 +150,33 @@ class HRM_NLP(nn.Module):
         }
         
         return new_carry, loss, metrics
+
+    @torch.no_grad()
+    def generate(self, input_ids: torch.Tensor, max_new_tokens: int, temperature: float = 1.0, top_k: Optional[int] = None) -> torch.Tensor:
+        """
+        Generate text from a prompt.
+        """
+        for _ in range(max_new_tokens):
+            # forward the model to get the logits for the next token
+            carry = self.initial_carry(batch_size=input_ids.shape[0])
+            _, logits, _ = self.inner(carry, {"input_ids": input_ids})
+            
+            # get the logits of the last token
+            logits = logits[:, -1, :]
+            
+            # optionally crop the logits to only the top k
+            if top_k is not None:
+                v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+                logits[logits < v[:, [-1]]] = -float('Inf')
+            
+            # apply temperature
+            logits = logits / temperature
+            
+            # sample from the distribution
+            probs = F.softmax(logits, dim=-1)
+            next_token = torch.multinomial(probs, num_samples=1)
+            
+            # append the new token to the sequence
+            input_ids = torch.cat([input_ids, next_token], dim=1)
+            
+        return input_ids
